@@ -1,0 +1,16 @@
+{
+  "ssh": {
+    "username": "your_ssh_username",
+    "password": "your_ssh_password",
+    "port": 22,
+    "timeout": 10
+  },
+  "polling_interval": 10,
+  "servers": [
+    {"ip": "192.168.1.101", "name": "Server-1"},
+    {"ip": "192.168.1.102", "name": "Server-2"},
+    {"ip": "192.168.1.103", "name": "Server-3", "username": "other_user"},
+    {"ip": "192.168.1.200", "name": "Router", "method": "ping"},
+    {"ip": "192.168.1.201", "name": "NAS",    "method": "port", "port": 445}
+  ]
+}

@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Server Monitor Dashboard</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card-bg: #1e293b;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --green: #22c55e;
+    --orange: #f59e0b;
+    --red: #ef4444;
+    --bar-bg: #334155;
+    --accent: #3b82f6;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  /* -------- header -------- */
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 24px;
+    background: var(--card-bg);
+    border-bottom: 1px solid #334155;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .header h1 { font-size: 1.25rem; font-weight: 600; }
+  .header .info { font-size: 0.85rem; color: var(--muted); }
+  .header .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+
+  /* -------- grid -------- */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+    padding: 20px 24px;
+  }
+
+  /* -------- card -------- */
+  .card {
+    background: var(--card-bg);
+    border-radius: 10px;
+    padding: 18px 20px;
+    border: 1px solid #334155;
+    transition: opacity 0.3s;
+    cursor: pointer;
+  }
+  .card:hover { border-color: #64748b; }
+  .card.offline { opacity: 0.55; cursor: default; }
+  .card.offline:hover { border-color: #334155; }
+  .card.ping-card, .card.port-card { cursor: default; }
+  .card.ping-card:hover, .card.port-card:hover { border-color: #334155; }
+  .card-row { display: flex; align-items: center; gap: 8px; }
+  .card-row + .card-row { margin-top: 12px; }
+
+  .status-dot {
+    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    box-shadow: 0 0 6px var(--dot-color);
+  }
+  .status-dot.ok  { background: var(--green); --dot-color: var(--green); }
+  .status-dot.warn { background: var(--orange); --dot-color: var(--orange); }
+  .status-dot.down { background: var(--red); --dot-color: var(--red); }
+
+  .server-name { font-weight: 600; font-size: 1.05rem; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-badge {
+    font-size: 0.78rem; font-weight: 500; color: #fbbf24;
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .server-ip { color: var(--muted); font-size: 0.82rem; }
+
+  .cpu-model {
+    font-size: 0.8rem; color: var(--muted);
+    line-height: 1.4; word-break: break-all;
+  }
+  .cores { font-size: 0.78rem; color: var(--muted); margin-left: 4px; flex-shrink: 0; }
+
+  /* -------- bars -------- */
+  .metric-label {
+    display: flex; justify-content: space-between;
+    font-size: 0.82rem; margin-bottom: 4px;
+  }
+  .metric-label .val { font-weight: 600; }
+  .bar-track {
+    height: 8px; background: var(--bar-bg); border-radius: 4px; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: 4px;
+    transition: width 0.8s ease, background 0.5s;
+  }
+  .bar-fill.cpu  { background: var(--accent); }
+  .bar-fill.mem  { background: #a78bfa; }
+  .bar-fill.disk { background: #34d399; }
+  .bar-fill.cpu.warn  { background: var(--red); }
+  .bar-fill.mem.warn  { background: var(--orange); }
+  .bar-fill.temp { background: var(--green); }
+  .bar-fill.temp.warn { background: var(--orange); }
+  .bar-fill.temp.hot  { background: var(--red); }
+
+  .error-msg { color: var(--red); font-size: 0.82rem; margin-top: 8px; }
+
+  /* -------- footer -------- */
+  .footer {
+    text-align: center; padding: 12px; color: var(--muted);
+    font-size: 0.78rem; border-top: 1px solid #334155;
+    margin-top: 8px;
+  }
+
+  .loading {
+    text-align: center; padding: 60px; color: var(--muted); font-size: 1.1rem;
+  }
+
+  /* -------- filter bar -------- */
+  .filter-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 10px 24px;
+    background: #1a2332; border-bottom: 1px solid #334155;
+  }
+  .filter-bar .label {
+    font-size: 0.82rem; color: var(--muted); margin-right: 6px; white-space: nowrap;
+  }
+  .filter-chip {
+    font-size: 0.78rem; padding: 4px 10px;
+    border-radius: 14px; cursor: pointer;
+    border: 1px solid #475569; background: transparent; color: var(--muted);
+    user-select: none; white-space: nowrap;
+    transition: all 0.15s;
+  }
+  .filter-chip.on {
+    background: var(--accent); color: #fff; border-color: var(--accent);
+  }
+  .filter-chip .count { font-size: 0.7rem; opacity: 0.8; margin-left: 2px; }
+  .tab-bar { display: flex; gap: 0; padding: 0 24px; background: #1a2332; border-bottom: 1px solid #334155; }
+  .tab-btn { padding: 10px 20px; font-size: 0.85rem; cursor: pointer; border: none; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; transition: all 0.15s; }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+  .task-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .task-table th { text-align: left; padding: 6px 10px; background: #1e293b; color: var(--muted); font-weight: 500; border-bottom: 1px solid #334155; position: sticky; top: 0; z-index: 1; }
+  .task-table td { padding: 5px 10px; border-bottom: 1px solid #1e293b; white-space: nowrap; font-family: monospace; }
+  .task-table tr:hover td { background: #1e293b; }
+  .task-wrap { overflow-x: auto; max-height: calc(100vh - 180px); overflow-y: auto; }
+  .no-data { text-align: center; padding: 40px; color: var(--muted); }
+  .orca-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; padding: 16px 24px; }
+  .orca-card { background: var(--card-bg); border-radius: 8px; padding: 14px 16px; border: 1px solid #334155; display: flex; align-items: center; gap: 10px; }
+  .orca-card .count { font-size: 1.6rem; font-weight: 700; color: #fbbf24; min-width: 40px; }
+  .orca-card .info { font-size: 0.8rem; color: var(--muted); }
+  .orca-card .info .ip { color: var(--text); font-weight: 600; }
+  .toast-container { position: fixed; top: 60px; right: 16px; z-index: 999; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+  .toast { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px 14px; font-size: 0.82rem; animation: slideIn 0.3s ease; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+  .toast.gaussian { border-left: 3px solid #3b82f6; }
+  .toast.orca { border-left: 3px solid #f59e0b; }
+  .toast .ts { font-size: 0.7rem; color: var(--muted); }
+  .toast .msg { color: var(--text); margin-top: 2px; }
+  @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  .log-panel {
+    margin: 0 24px 16px; background: var(--card-bg); border: 1px solid #334155;
+    border-radius: 8px; max-height: 200px; overflow-y: auto;
+  }
+  .log-panel .log-title {
+    padding: 8px 14px; font-size: 0.8rem; color: var(--muted);
+    border-bottom: 1px solid #1e293b; position: sticky; top: 0; background: var(--card-bg);
+  }
+  .log-entry {
+    padding: 4px 14px; font-size: 0.78rem; font-family: monospace;
+    border-bottom: 1px solid #1e293b; color: var(--text);
+  }
+  .log-entry.gaussian { color: #93c5fd; }
+  .log-entry.orca { color: #fbbf24; }
+  .log-entry .ltime { color: var(--muted); margin-right: 8px; }
+
+  /* -------- cluster info -------- */
+  .cluster-wrap { padding: 20px 24px; }
+  .cluster-section { margin-bottom: 32px; }
+  .cluster-owner {
+    font-size: 1.05rem; font-weight: 600; margin-bottom: 14px;
+    padding-bottom: 8px; border-bottom: 1px solid #334155;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .cluster-owner .owner-count { font-size: 0.8rem; color: var(--muted); font-weight: 400; }
+  .cluster-tags {
+    display: flex; flex-wrap: wrap; gap: 10px;
+  }
+  .cluster-tag {
+    background: var(--card-bg);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 0.9rem;
+    transition: border-color 0.2s;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .cluster-tag:hover { border-color: #64748b; }
+  .cluster-tag .tag-num { font-weight: 600; color: var(--text); }
+  .cluster-tag .tag-cores { font-size: 0.8rem; color: var(--muted); }
+  .cluster-tag.offline { opacity: 0.45; }
+  .cluster-tag.offline .tag-num { color: var(--muted); text-decoration: line-through; }
+  .cluster-empty { text-align: center; padding: 60px; color: var(--muted); font-size: 1rem; }
+
+  /* -------- disk tab -------- */
+  .disk-servers { padding: 16px 24px; }
+  .disk-server-section {
+    margin-bottom: 28px;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    background: var(--card-bg);
+    overflow: hidden;
+  }
+  .disk-server-header {
+    padding: 10px 18px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    border-bottom: 1px solid #334155;
+    background: #1a2332;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .disk-server-header .ip { color: var(--text); }
+  .disk-server-header .owner { color: var(--muted); font-size: 0.82rem; font-weight: 400; }
+  .disk-blocks { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .disk-block {
+    border: 1px solid #334155;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .disk-block-header {
+    padding: 8px 14px;
+    font-size: 0.82rem;
+    display: flex; align-items: center; gap: 8px;
+    background: #1e293b;
+    border-bottom: 1px solid #334155;
+  }
+  .disk-block-header .disk-name {
+    font-family: monospace; font-weight: 600; color: var(--text);
+  }
+  .disk-block-header .disk-model {
+    color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .disk-type-tag {
+    font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: 10px;
+    flex-shrink: 0;
+  }
+  .disk-type-ssd {
+    background: #065f46; color: #6ee7b7;
+  }
+  .disk-type-hdd {
+    background: #78350f; color: #fbbf24;
+  }
+  .health-tag {
+    font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: 10px;
+    flex-shrink: 0;
+  }
+  .health-good   { background: #064e3b; color: #6ee7b7; }
+  .health-caution { background: #78350f; color: #fbbf24; }
+  .health-warning { background: #7f1d1d; color: #fca5a5; }
+  .health-idle    { background: #1e293b; color: #64748b; }
+  .part-table {
+    width: 100%; border-collapse: collapse; font-size: 0.78rem;
+  }
+  .part-table td {
+    padding: 5px 14px; border-bottom: 1px solid #1e293b;
+    font-family: monospace; white-space: nowrap;
+  }
+  .part-table tr:last-child td { border-bottom: none; }
+  .part-table .part-name { color: var(--muted); }
+  .part-table .part-mount { color: #93c5fd; font-weight: 500; }
+  .part-table .part-mount.unmounted { color: #64748b; font-style: italic; font-weight: 400; }
+  .part-table .part-fstype { color: var(--muted); font-size: 0.72rem; }
+  .part-table .part-bar-cell { width: 180px; }
+  .part-table .part-size { color: var(--text); text-align: right; }
+  .part-bar-wrap { height: 6px; background: var(--bar-bg); border-radius: 3px; overflow: hidden; }
+  .part-bar-fill { height: 100%; border-radius: 3px; transition: width 0.6s; }
+  .part-bar-fill.ok { background: #34d399; }
+  .part-bar-fill.warn { background: var(--orange); }
+  .part-bar-fill.full { background: var(--red); }
+  .disk-no-parts { padding: 8px 14px; color: #64748b; font-style: italic; font-size: 0.78rem; }
+
+  /* -------- specs tab -------- */
+  .spec-card {
+    background: var(--card-bg);
+    border-radius: 10px;
+    padding: 16px 18px;
+    border: 1px solid #334155;
+    transition: border-color 0.2s;
+  }
+  .spec-card:hover { border-color: #64748b; }
+  .spec-card-row { display: flex; align-items: center; gap: 8px; }
+  .spec-card-row + .spec-card-row { margin-top: 8px; }
+  .spec-label { font-size: 0.75rem; color: var(--muted); min-width: 40px; }
+  .spec-val { font-size: 0.82rem; color: var(--text); }
+  .spec-model { font-weight: 600; font-size: 0.85rem; color: var(--text); line-height: 1.3; word-break: break-all; }
+  .spec-chip {
+    display: inline-block; font-size: 0.68rem; font-weight: 600; padding: 1px 7px;
+    border-radius: 8px; margin-left: 4px; vertical-align: middle;
+  }
+  .spec-chip.arch { background: #1e3a5f; color: #93c5fd; }
+  .spec-chip.ipc  { background: #78350f; color: #fbbf24; }
+  .spec-nets { font-family: monospace; font-size: 0.7rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+
+  /* -------- sync tab -------- */
+  .sync-summary {
+    padding: 12px 24px;
+    display: flex; flex-wrap: wrap; gap: 10px;
+  }
+  .sync-stat {
+    background: var(--card-bg);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.8rem;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .sync-stat .num { font-size: 1.2rem; font-weight: 700; }
+  .sync-stat .num.ok { color: #34d399; }
+  .sync-stat .num.warn { color: #f59e0b; }
+  .sync-stat .num.bad { color: #ef4444; }
+  .sync-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; padding: 0 24px 16px; }
+  .sync-card {
+    background: var(--card-bg);
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 14px 16px;
+    transition: border-color 0.2s;
+  }
+  .sync-card:hover { border-color: #64748b; }
+  .sync-card.clock-drift { border-color: #ef4444; }
+  .sync-card-row { display: flex; align-items: center; gap: 6px; }
+  .sync-card-row + .sync-card-row { margin-top: 5px; }
+  .sync-ok { color: #34d399; font-weight: 600; font-size: 0.75rem; }
+  .sync-warn { color: #f59e0b; font-weight: 600; font-size: 0.75rem; }
+  .sync-bad { color: #ef4444; font-weight: 600; font-size: 0.75rem; }
+  .sync-users { font-family: monospace; font-size: 0.72rem; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+  .sync-users .diff { color: #ef4444; font-weight: 600; }
+  .sync-section-title {
+    padding: 8px 24px 4px;
+    font-size: 0.82rem; font-weight: 600; color: var(--accent);
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Server Monitor</h1>
+  <span class="info" id="updated">正在连接...</span>
+</div>
+
+<div class="tab-bar">
+  <button class="tab-btn active" onclick="switchTab('servers')">服务器监控</button>
+  <button class="tab-btn" onclick="switchTab('gaussian')">任务</button>
+  <button class="tab-btn" onclick="switchTab('other')">其他</button>
+  <button class="tab-btn" onclick="switchTab('disks')">磁盘</button>
+  <button class="tab-btn" onclick="switchTab('specs')">配置</button>
+  <button class="tab-btn" onclick="switchTab('sync')">同步</button>
+  <button class="tab-btn" onclick="switchTab('cluster')">集群信息</button>
+</div>
+
+<div class="toast-container" id="toasts"></div>
+<div class="tab-content active" id="tab-servers">
+<div class="filter-bar" id="filterBar" style="display:none">
+  <span class="label">筛选：</span>
+  <span id="filterChips"></span>
+  <span class="filter-chip on" id="filterAll" onclick="toggleAll(true)">全选</span>
+  <span class="filter-chip" id="filterNone" onclick="toggleAll(false)">全不选</span>
+</div>
+
+<div class="grid" id="grid">
+  <div class="loading">正在采集服务器数据，请稍候…</div>
+</div>
+
+<div class="log-panel" id="logPanel">
+  <div class="log-title">任务完成日志</div>
+  <div id="logEntries"><div class="log-entry" style="color:var(--muted)">等待任务完成事件…</div></div>
+</div>
+</div><!-- end tab-servers -->
+
+<div class="tab-content" id="tab-gaussian">
+  <div class="task-wrap">
+    <table class="task-table">
+      <thead><tr>
+        <th>服务器</th><th>提交人</th><th>PID</th><th>类型</th><th>进程</th><th>内存</th><th>CPU时间</th><th>运行时长</th><th>提交时间</th><th>目录</th>
+      </tr></thead>
+      <tbody id="gaussianBody"><tr><td colspan="10" class="no-data">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-other">
+  <div class="task-wrap">
+    <table class="task-table">
+      <thead><tr>
+        <th>服务器</th><th>用户</th><th>PID</th><th>进程</th><th>CPU%</th><th>内存</th><th>CPU时间</th><th>目录</th>
+      </tr></thead>
+      <tbody id="otherBody"><tr><td colspan="8" class="no-data">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-disks">
+  <div class="task-wrap" style="max-height:calc(100vh - 160px)">
+    <div id="disksBody"><div class="no-data">加载中…</div></div>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-specs">
+  <div class="task-wrap" style="max-height:calc(100vh - 160px)">
+    <div id="specsBody"><div class="no-data">加载中…</div></div>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-sync">
+  <div class="task-wrap" style="max-height:calc(100vh - 160px)">
+    <div id="syncBody"><div class="no-data">加载中…</div></div>
+  </div>
+</div>
+
+<div class="tab-content" id="tab-cluster">
+  <div class="cluster-wrap" id="clusterWrap">
+    <div class="cluster-empty">正在加载集群信息…</div>
+  </div>
+</div>
+
+<div class="footer">
+  LAN Server Monitor · 自动刷新 <span id="countdown">10</span>s
+</div>
+
+<script>
+const POLL_MS = ({{ polling_interval }} || 10) * 1000;
+const FAST_POLL = 1500;
+let nextAt = 0;
+let timer = null;
+
+function scheduleNext(hasData) {
+  if (timer) clearTimeout(timer);
+  const delay = hasData ? POLL_MS : FAST_POLL;
+  nextAt = Date.now() + delay;
+  timer = setTimeout(refresh, delay);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/status');
+    const data = await res.json();
+    const hasData = data.servers && data.servers.length > 0;
+    render(data);
+    scheduleNext(hasData);
+    document.getElementById('updated').textContent = hasData ? ('更新: ' + data.last_updated) : '正在采集数据...';
+  } catch (e) {
+    document.getElementById('updated').textContent = '连接失败';
+    scheduleNext(false);
+  }
+}
+
+let selectedOwners = new Set();
+let allOwners = [];
+
+function render(data) {
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  const servers = data.servers;
+
+  // 收集所有 owner
+  const ownerCount = {};
+  for (const s of servers) {
+    const o = s.owner || '未归属';
+    ownerCount[o] = (ownerCount[o] || 0) + 1;
+  }
+  const newOwners = Object.keys(ownerCount).sort();
+  // 只有 owner 列表变化时才重建 chips
+  if (JSON.stringify(newOwners) !== JSON.stringify(allOwners)) {
+    allOwners = newOwners;
+    // 默认全选新出现的 owner
+    for (const o of newOwners) {
+      if (!selectedOwners.has(o) && selectedOwners.size === 0) selectedOwners.add(o);
+    }
+    buildFilterChips(ownerCount);
+  }
+
+  for (const s of servers) {
+    const card = buildCard(s);
+    const owner = s.owner || '未归属';
+    if (!selectedOwners.has(owner)) card.style.display = 'none';
+    grid.appendChild(card);
+  }
+
+  // 同时更新集群信息缓存
+  clusterCache = data;
+  if (currentTab === 'cluster') renderCluster(data);
+}
+
+function buildFilterChips(ownerCount) {
+  const bar = document.getElementById('filterBar');
+  bar.style.display = allOwners.length <= 1 ? 'none' : 'flex';
+  applyFilter();  // 同时更新 chips 显示
+}
+
+function toggleOwner(owner) {
+  if (selectedOwners.has(owner)) {
+    selectedOwners.delete(owner);
+  } else {
+    selectedOwners.add(owner);
+  }
+  // 如果手动选回所有 owner，等同于全选
+  if (selectedOwners.size === allOwners.length) {
+    // keep as partial but visually same
+  }
+  applyFilter();
+}
+
+function toggleAll(on) {
+  if (on) {
+    for (const o of allOwners) selectedOwners.add(o);
+  } else {
+    selectedOwners.clear();
+  }
+  applyFilter();
+}
+
+function applyFilter() {
+  const cards = document.querySelectorAll('.card');
+  cards.forEach(function(card) {
+    const owner = card.getAttribute('data-owner') || '未归属';
+    card.style.display = selectedOwners.has(owner) ? '' : 'none';
+  });
+
+  const isAll = selectedOwners.size === allOwners.length;
+  const isNone = selectedOwners.size === 0;
+  const chips = document.getElementById('filterChips');
+
+  // 始终显示所有 owner 标签
+  if (chips.children.length === 0) {
+    for (const o of allOwners) {
+      const span = document.createElement('span');
+      span.className = 'filter-chip' + (selectedOwners.has(o) ? ' on' : '');
+      span.textContent = o;
+      span.onclick = function() { toggleOwner(o); };
+      chips.appendChild(span);
+    }
+  } else {
+    for (const c of chips.children) {
+      c.classList.toggle('on', selectedOwners.has(c.textContent));
+    }
+  }
+
+  // 更新全选/全不选按钮样式
+  document.getElementById('filterAll').classList.toggle('on', isAll);
+  document.getElementById('filterNone').classList.toggle('on', isNone);
+}
+
+function buildCard(s) {
+  const div = document.createElement('div');
+  let cls = 'card';
+  if (!s.online) cls += ' offline';
+  if (s.method === 'ping' || s.method === 'port') cls += ' ping-card';
+  if (s.method === 'port') cls += ' port-card';
+  div.className = cls;
+  div.setAttribute('data-owner', s.owner || '未归属');
+  // 仅 SSH 服务器可点击查看 top
+  if (!s.method || s.method === 'ssh') {
+    div.onclick = function() { window.open('/top/' + s.ip, '_blank'); };
+  }
+
+  const rows = [];
+
+  // row 1: dot + IP + owner + task badge
+  const r1 = document.createElement('div'); r1.className = 'card-row';
+  const dot = document.createElement('span');
+  dot.className = 'status-dot ' + dotClass(s);
+  const ipEl = document.createElement('span'); ipEl.className = 'server-name';
+  ipEl.textContent = s.ip;
+  r1.append(dot, ipEl);
+  if (s.owner) {
+    const ownerEl = document.createElement('span'); ownerEl.className = 'server-ip';
+    ownerEl.textContent = s.owner;
+    r1.appendChild(ownerEl);
+  }
+  if (s.tasks_count > 0 || s.tasks_other > 0) {
+    let parts = [];
+    if (s.tasks_count > 0) parts.push(s.tasks_count + ' 任务');
+    if (s.tasks_other > 0) parts.push(s.tasks_other + ' 其他');
+    if (parts.length > 0) {
+      const badge = document.createElement('span'); badge.className = 'task-badge';
+      badge.textContent = parts.join(' ');
+      r1.appendChild(badge);
+    }
+  }
+  rows.push(r1);
+
+
+  // error?
+  if (!s.online) {
+    const err = document.createElement('div'); err.className = 'error-msg';
+    err.textContent = '离线 — ' + (s.error || '无法连接');
+    rows.push(err);
+    div.append(...rows);
+    return div;
+  }
+
+  // 非 SSH 监控：仅显示在线状态
+  if (s.method === 'ping' || s.method === 'port') {
+    const info = document.createElement('div');
+    info.className = 'cpu-model';
+    info.style.marginTop = '8px';
+    info.textContent = s.method === 'ping' ? 'Ping 监测 · 仅在线状态' : ('端口 ' + (s.port || 445) + ' 监测 · 仅在线状态');
+    rows.push(info);
+    div.append(...rows);
+    return div;
+  }
+
+  // row 2: cpu model + cores
+  const r2 = document.createElement('div'); r2.className = 'card-row';
+  const model = document.createElement('span'); model.className = 'cpu-model';
+  let modelText = s.cpu_model || 'Unknown CPU';
+  if (s.cpu_year) modelText += ' (' + s.cpu_year + ')';
+  model.textContent = modelText;
+  model.title = s.cpu_model;
+  const cores = document.createElement('span'); cores.className = 'cores';
+  if (s.physical_cores && s.physical_cores !== s.logical_cpus) {
+    cores.textContent = s.physical_cores + '核/' + s.logical_cpus + '线程';
+  } else {
+    cores.textContent = (s.physical_cores || s.logical_cpus) + ' 核';
+  }
+  r2.append(model, cores);
+
+  // row 3: cpu bar
+  const r3 = buildBar('CPU', s.cpu_percent, 'cpu');
+
+  // row 4: mem bar
+  const memLabel = '内存 ' + fmtGb(s.mem_used_gb) + ' / ' + fmtGb(s.mem_total_gb);
+  const r4 = buildBar(memLabel, s.mem_percent, 'mem');
+
+  // row 5: disk bar
+  const diskLabel = '磁盘 ' + fmtGb(s.disk_used_gb) + ' / ' + fmtGb(s.disk_total_gb);
+  const r5 = buildBar(diskLabel, s.disk_percent, 'disk');
+
+  rows.push(r2, r3, r4, r5);
+
+  // cpu temp (放在磁盘信息后)
+  if (s.cpu_temp > 0) {
+    const tempCls = s.cpu_temp >= 80 ? 'hot' : (s.cpu_temp >= 60 ? 'warn' : '');
+    rows.push(buildBar('CPU温度 ' + s.cpu_temp.toFixed(1) + '°C', Math.min(s.cpu_temp, 100), 'temp ' + tempCls));
+  }
+  div.append(...rows);
+  return div;
+}
+
+function buildBar(label, percent, cls) {
+  const wrap = document.createElement('div');
+  const row = document.createElement('div'); row.className = 'card-row';
+  const metricRow = document.createElement('div'); metricRow.style.flex = '1';
+  const labelDiv = document.createElement('div'); labelDiv.className = 'metric-label';
+  const span1 = document.createElement('span'); span1.textContent = label;
+  const span2 = document.createElement('span'); span2.className = 'val';
+  span2.textContent = percent.toFixed(1) + '%';
+  labelDiv.append(span1, span2);
+
+  const track = document.createElement('div'); track.className = 'bar-track';
+  const fill = document.createElement('div'); fill.className = 'bar-fill ' + cls;
+  fill.style.width = percent + '%';
+  if ((cls === 'cpu' && percent > 90) || (cls === 'mem' && percent > 80)) {
+    fill.classList.add('warn');
+  }
+  track.appendChild(fill);
+
+  metricRow.append(labelDiv, track);
+  row.appendChild(metricRow);
+  wrap.appendChild(row);
+  return wrap;
+}
+
+function dotClass(s) {
+  if (!s.online) return 'down';
+  if (s.cpu_percent > 90) return 'down';       // CPU>90%: 红灯
+  if (s.cpu_temp > 80) return 'down';           // 温度>80°C: 红灯
+  if (s.mem_percent > 80) return 'warn';        // 内存>80%: 黄灯
+  if (s.cpu_temp > 60) return 'warn';           // 温度>60°C: 黄灯
+  return 'ok';
+}
+
+function fmtGb(v) { return (v || 0).toFixed(1) + ' GB'; }
+
+// countdown timer
+setInterval(() => {
+  const left = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
+  document.getElementById('countdown').textContent = left;
+}, 200);
+
+refresh();
+
+// ====== 标签页切换 ======
+let currentTab = 'servers';
+let gaussianTimer = null;
+let gaussianCache = null;
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.toggle('active', false); });
+  document.querySelectorAll('.tab-content').forEach(function(c) { c.classList.toggle('active', false); });
+  if (tab === 'servers') {
+    document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+    document.getElementById('tab-servers').classList.add('active');
+  } else if (tab === 'gaussian') {
+    document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+    document.getElementById('tab-gaussian').classList.add('active');
+    if (gaussianCache) renderGaussian(gaussianCache);
+  } else if (tab === 'other') {
+    document.querySelector('.tab-btn:nth-child(3)').classList.add('active');
+    document.getElementById('tab-other').classList.add('active');
+    if (otherCache) renderOther(otherCache);
+  } else if (tab === 'disks') {
+    document.querySelector('.tab-btn:nth-child(4)').classList.add('active');
+    document.getElementById('tab-disks').classList.add('active');
+    if (disksCache) renderDisks(disksCache);
+  } else if (tab === 'specs') {
+    document.querySelector('.tab-btn:nth-child(5)').classList.add('active');
+    document.getElementById('tab-specs').classList.add('active');
+    if (specsCache) renderSpecs(specsCache);
+  } else if (tab === 'sync') {
+    document.querySelector('.tab-btn:nth-child(6)').classList.add('active');
+    document.getElementById('tab-sync').classList.add('active');
+    if (syncCache) renderSync(syncCache);
+  } else if (tab === 'cluster') {
+    document.querySelector('.tab-btn:nth-child(7)').classList.add('active');
+    document.getElementById('tab-cluster').classList.add('active');
+    if (clusterCache) renderCluster(clusterCache);
+  }
+}
+
+function clearGaussianTimer() { if (gaussianTimer) { clearInterval(gaussianTimer); gaussianTimer = null; } }
+
+// ====== 任务列表 (Gaussian + ORCA) ======
+async function loadGaussian() {
+  try {
+    const res = await fetch('/api/gaussian');
+    const data = await res.json();
+    gaussianCache = data;
+    if (currentTab === 'gaussian') renderGaussian(data);
+  } catch(e) {}
+}
+function renderGaussian(data) {
+  const tbody = document.getElementById('gaussianBody');
+  if (!data.tasks || data.tasks.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="10" class="no-data">无任务运行</td></tr>';
+    return;
+  }
+  let html = '';
+  for (const t of data.tasks) {
+    let serverCell = t.server_ip || '?';
+    if (t.server_owner) serverCell += ' (' + t.server_owner + ')';
+    const sub = (t.submitter || '-');
+    const mem = (t.mem_gb || 0).toFixed(1) + 'G';
+    const typeTag = t.type === 'ORCA' ? '<span style="color:#f59e0b;font-weight:500">ORCA</span>' : '<span style="color:#60a5fa;font-weight:500">Gaussian</span>';
+    const elapsed = t.elapsed || '-';
+    const lstart = t.lstart || '-';
+    html += '<tr><td>' + serverCell + '</td><td>' + sub + '</td><td>' + t.pid + '</td><td>' + typeTag + '</td><td>' + t.name + '</td><td>' + mem + '</td><td>' + (t.cpu_time || '-') + '</td><td>' + elapsed + '</td><td>' + lstart + '</td><td>' + (t.cwd || '?') + '</td></tr>';
+  }
+  tbody.innerHTML = html;
+}
+
+// ====== 其他进程 ======
+let otherCache = null;
+let clusterCache = null;
+async function loadOther() {
+  try {
+    const res = await fetch('/api/other');
+    const data = await res.json();
+    otherCache = data;
+    if (currentTab === 'other') renderOther(data);
+  } catch(e) {}
+}
+function renderOther(data) {
+  const tbody = document.getElementById('otherBody');
+  if (!data.tasks || data.tasks.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" class="no-data">无超 8 线程的非 Gaussian/ORCA 进程</td></tr>';
+    return;
+  }
+  let html = '';
+  for (const t of data.tasks) {
+    // Show owner next to IP
+    let serverCell = t.server_ip || '?';
+    if (t.server_owner) serverCell += ' (' + t.server_owner + ')';
+    const mem = (t.mem_gb || 0).toFixed(1) + 'G';
+    html += '<tr><td>' + serverCell + '</td><td>' + (t.user || '?') + '</td><td>' + t.pid + '</td><td>' + t.name + '</td><td>' + (t.cpu_pct || 0).toFixed(0) + '%</td><td>' + mem + '</td><td>' + (t.cpu_time || '-') + '</td><td>' + (t.cwd || '?') + '</td></tr>';
+  }
+  tbody.innerHTML = html;
+}
+
+// ====== 集群信息 ======
+function renderCluster(data) {
+  const wrap = document.getElementById('clusterWrap');
+  const servers = data.servers || [];
+  if (servers.length === 0) {
+    wrap.innerHTML = '<div class="cluster-empty">暂无服务器数据</div>';
+    return;
+  }
+
+  // 按 owner 分组
+  const groups = {};
+  for (const s of servers) {
+    const owner = s.owner || '未归属';
+    if (!groups[owner]) groups[owner] = [];
+    groups[owner].push(s);
+  }
+
+  // 计算每个 owner 的总核数，按总核数降序排列
+  const ownerCores = {};
+  for (const o of Object.keys(groups)) {
+    let total = 0;
+    for (const s of groups[o]) {
+      total += s.physical_cores || s.logical_cpus || 0;
+    }
+    ownerCores[o] = total;
+  }
+  const sortedOwners = Object.keys(groups).sort(function(a, b) {
+    return ownerCores[b] - ownerCores[a];
+  });
+
+  let html = '';
+  for (const owner of sortedOwners) {
+    const list = groups[owner];
+    // 按 IP 最后一位排序
+    list.sort(function(a, b) {
+      const na = parseInt(a.ip.split('.').pop()) || 0;
+      const nb = parseInt(b.ip.split('.').pop()) || 0;
+      return na - nb;
+    });
+
+    html += '<div class="cluster-section">';
+    html += '<div class="cluster-owner">' + owner + '<span class="owner-count">' + list.length + ' 台 / ' + ownerCores[owner] + ' 核</span></div>';
+    html += '<div class="cluster-tags">';
+    for (const s of list) {
+      const lastOctet = s.ip.split('.').pop();
+      const cores = s.physical_cores || s.logical_cpus || '?';
+      const offlineCls = s.online ? '' : ' offline';
+      html += '<div class="cluster-tag' + offlineCls + '">';
+      html += '<span class="tag-num">' + lastOctet + '号</span>';
+      html += '<span class="tag-cores">(' + cores + '核)</span>';
+      html += '</div>';
+    }
+    html += '</div></div>';
+  }
+  wrap.innerHTML = html;
+}
+
+// ====== 后台预加载所有数据 ======
+loadGaussian();
+gaussianTimer = setInterval(loadGaussian, 10000);
+loadOther();
+setInterval(loadOther, 10000);
+
+// ====== 磁盘信息 ======
+let disksCache = null;
+
+async function loadDisks() {
+  try {
+    const res = await fetch('/api/disks');
+    const data = await res.json();
+    disksCache = data;
+    if (currentTab === 'disks') renderDisks(data);
+  } catch(e) {}
+}
+
+function renderDisks(data) {
+  const body = document.getElementById('disksBody');
+  const servers = data.servers || [];
+  if (servers.length === 0) {
+    body.innerHTML = '<div class="no-data">暂无磁盘数据</div>';
+    return;
+  }
+
+  let html = '<div class="disk-servers">';
+  for (const srv of servers) {
+    html += '<div class="disk-server-section">';
+    // 标题行
+    html += '<div class="disk-server-header">';
+    html += '<span class="ip">' + (srv.server_ip || '?') + '</span>';
+    if (srv.server_owner) html += '<span class="owner">' + srv.server_owner + '</span>';
+    html += '</div>';
+
+    const disks = srv.disks || [];
+    if (disks.length === 0) {
+      html += '<div class="disk-no-parts">无磁盘数据' + (srv.error ? ' — ' + srv.error : '') + '</div>';
+    } else {
+      html += '<div class="disk-blocks">';
+      for (const disk of disks) {
+        const ssdCls = disk.is_ssd ? 'disk-type-ssd' : 'disk-type-hdd';
+        const ssdLabel = disk.is_ssd ? 'SSD' : 'HDD';
+        const health = disk.health || 'idle';
+        const healthLabels = {good:'健康', caution:'注意', warning:'警告', idle:'空闲'};
+        const healthCls = 'health-' + health;
+        html += '<div class="disk-block">';
+        // 磁盘标题
+        html += '<div class="disk-block-header">';
+        html += '<span class="disk-name">' + disk.name + '</span>';
+        html += '<span class="disk-model">' + (disk.model || '') + '</span>';
+        html += '<span style="color:var(--muted);font-size:0.78rem">' + fmtGb(disk.size_gb) + '</span>';
+        html += '<span class="disk-type-tag ' + ssdCls + '">' + ssdLabel + '</span>';
+        html += '<span class="health-tag ' + healthCls + '">' + healthLabels[health] + '</span>';
+        html += '</div>';
+
+        // 分区列表
+        const parts = disk.partitions || [];
+        if (parts.length === 0) {
+          html += '<div class="disk-no-parts">无分区 / 未初始化</div>';
+        } else {
+          html += '<table class="part-table">';
+          for (const p of parts) {
+            const mounted = p.mountpoint && p.mountpoint !== '[SWAP]';
+            const isSwap = p.mountpoint === '[SWAP]';
+            const hasFs = p.fstype && p.fstype !== '';
+            const mountCls = (mounted || isSwap) ? '' : ' unmounted';
+            const mountText = isSwap ? '[SWAP]' : (p.mountpoint || (hasFs ? '未挂载' : '未格式化'));
+            const pct = p.percent || 0;
+            let barCls = 'ok';
+            if (pct > 90) barCls = 'full';
+            else if (pct > 80) barCls = 'warn';
+
+            html += '<tr>';
+            html += '<td class="part-name">' + p.name + '</td>';
+            html += '<td class="part-fstype">' + (p.fstype || '') + '</td>';
+            html += '<td class="part-mount' + mountCls + '">' + mountText + '</td>';
+            html += '<td class="part-size">' + fmtGb(p.size_gb) + '</td>';
+            html += '<td class="part-bar-cell">';
+            if (mounted || isSwap) {
+              html += '<div class="part-bar-wrap"><div class="part-bar-fill ' + barCls + '" style="width:' + pct + '%"></div></div>';
+            }
+            html += '</td>';
+            html += '<td class="part-size" style="font-size:0.72rem">';
+            if (mounted) {
+              html += fmtGb(p.used_gb) + ' / ' + fmtGb(p.size_gb) + ' (' + pct.toFixed(0) + '%)';
+            } else if (isSwap) {
+              html += fmtGb(p.size_gb);
+            }
+            html += '</td>';
+            html += '</tr>';
+          }
+          html += '</table>';
+        }
+        html += '</div>'; // disk-block
+      }
+      html += '</div>'; // disk-blocks
+    }
+    html += '</div>'; // disk-server-section
+  }
+  html += '</div>'; // disk-servers
+  body.innerHTML = html;
+}
+
+loadDisks();
+setInterval(loadDisks, 10000);
+
+// ====== 服务器配置 ======
+let specsCache = null;
+
+async function loadSpecs() {
+  try {
+    const res = await fetch('/api/specs');
+    const data = await res.json();
+    specsCache = data;
+    if (currentTab === 'specs') renderSpecs(data);
+  } catch(e) {}
+}
+
+function renderSpecs(data) {
+  const body = document.getElementById('specsBody');
+  const servers = data.servers || [];
+  if (servers.length === 0) {
+    body.innerHTML = '<div class="no-data">暂无配置数据</div>';
+    return;
+  }
+
+  let html = '<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">';
+  for (const srv of servers) {
+    html += '<div class="spec-card">';
+    if (srv.error) {
+      html += '<div class="no-data">错误: ' + srv.error + '</div>';
+    } else {
+      // Row: IP + owner + hostname
+      html += '<div class="spec-card-row">';
+      html += '<span class="server-name">' + (srv.server_ip || '?') + '</span>';
+      if (srv.server_owner) html += '<span class="server-ip">' + srv.server_owner + '</span>';
+      html += '</div>';
+
+      // Row: CPU model + arch badge
+      html += '<div class="spec-card-row">';
+      html += '<span class="spec-model">' + (srv.cpu_model || 'Unknown CPU') + '</span>';
+      if (srv.microarch) html += '<span class="spec-chip arch">' + srv.microarch + '</span>';
+      html += '</div>';
+
+      // Row: IPC
+      if (srv.ipc_range) {
+        html += '<div class="spec-card-row">';
+        html += '<span class="spec-label">IPC</span>';
+        html += '<span class="spec-val" style="color:#fbbf24;font-weight:700">' + srv.ipc_range + '</span>';
+        if (srv.ipc_note) html += '<span class="spec-val" style="font-size:0.7rem;color:var(--muted)">' + srv.ipc_note + '</span>';
+        if (srv.gen_year) html += '<span class="spec-val" style="font-size:0.7rem;color:var(--muted);margin-left:auto">' + srv.gen_year + '</span>';
+        html += '</div>';
+      }
+
+      // Row: cores + freq
+      html += '<div class="spec-card-row">';
+      const freq = srv.cpu_freq_max ? srv.cpu_freq_max+'MHz' : (srv.cpu_freq_base || '?');
+      html += '<span class="spec-label">核心</span>';
+      html += '<span class="spec-val">' + (srv.cores_per_socket || '?') + 'c×' + (srv.sockets || '?') + 's=' + (srv.cpu_cores || '?') + 't</span>';
+      html += '<span class="spec-label" style="margin-left:8px">频率</span>';
+      html += '<span class="spec-val">' + freq + '</span>';
+      html += '</div>';
+
+      // Row: cache
+      if (srv.l3_cache) {
+        html += '<div class="spec-card-row">';
+        html += '<span class="spec-label">缓存</span>';
+        html += '<span class="spec-val">L3: ' + srv.l3_cache + '</span>';
+        html += '</div>';
+      }
+
+      // Hostname
+      if (srv.hostname) {
+        html += '<div class="spec-card-row">';
+        html += '<span class="spec-label">主机</span>';
+        html += '<span class="spec-val" style="font-size:0.75rem">' + srv.hostname + '</span>';
+        html += '</div>';
+      }
+
+      // Network (compact)
+      if (srv.network && srv.network.length > 0) {
+        html += '<div class="spec-nets">';
+        for (const line of srv.network.slice(0, 4)) {
+          html += '<div>' + line + '</div>';
+        }
+        if (srv.network.length > 4) html += '<div>… +' + (srv.network.length-4) + ' more</div>';
+        html += '</div>';
+      }
+    }
+    html += '</div>'; // spec-card
+  }
+  html += '</div>'; // grid
+  body.innerHTML = html;
+}
+
+loadSpecs();
+setInterval(loadSpecs, 10000);
+
+// ====== 同步检查 (时钟/用户/组) ======
+let syncCache = null;
+
+async function loadSync() {
+  try {
+    const res = await fetch('/api/sync');
+    const data = await res.json();
+    syncCache = data;
+    if (currentTab === 'sync') renderSync(data);
+  } catch(e) {}
+}
+
+function renderSync(data) {
+  const body = document.getElementById('syncBody');
+  const servers = data.servers || [];
+  if (servers.length === 0) {
+    body.innerHTML = '<div class="no-data">暂无同步数据</div>';
+    return;
+  }
+
+  // 计算中位时间戳和时区分布
+  const timestamps = servers.filter(function(s) { return s.clock_unixtime && !s.error; }).map(function(s) { return parseInt(s.clock_unixtime); });
+  timestamps.sort(function(a, b) { return a - b; });
+  const medianTs = timestamps.length > 0 ? timestamps[Math.floor(timestamps.length / 2)] : 0;
+
+  // 统计
+  const tzs = {};
+  let driftWarn = 0, driftBad = 0;
+  for (const srv of servers) {
+    if (srv.error || !srv.clock_unixtime) continue;
+    const tz = srv.clock_tz || '?';
+    tzs[tz] = (tzs[tz] || 0) + 1;
+    const drift = Math.abs(parseInt(srv.clock_unixtime) - medianTs);
+    if (drift > 5) driftBad++;
+    else if (drift > 2) driftWarn++;
+  }
+  const majorityTz = Object.keys(tzs).sort(function(a,b){return tzs[b]-tzs[a];})[0] || '?';
+
+  // 摘要栏
+  let html = '<div class="sync-summary">';
+  html += '<div class="sync-stat"><span>时区分布</span><span class="num ' + (Object.keys(tzs).length > 1 ? 'warn' : 'ok') + '">' + Object.keys(tzs).length + '</span><span style="color:var(--muted)">种 (' + majorityTz + '为主)</span></div>';
+  html += '<div class="sync-stat"><span>时钟偏差</span><span class="num ' + (driftBad > 0 ? 'bad' : driftWarn > 0 ? 'warn' : 'ok') + '">' + driftBad + '坏/' + driftWarn + '偏</span></div>';
+  html += '<div class="sync-stat" style="cursor:pointer;border-color:var(--accent)" onclick="showSyncCommands()" title="生成校正命令（需root权限执行）">';
+  html += '<span>校正时钟</span><span class="num" style="color:var(--accent)">🔧</span>';
+  html += '</div>';
+  html += '</div>';
+
+  // 服务器卡片
+  html += '<div class="sync-grid">';
+  for (const srv of servers) {
+    const drift = srv.clock_unixtime ? Math.abs(parseInt(srv.clock_unixtime) - medianTs) : 999;
+    const tzMatch = srv.clock_tz === majorityTz;
+    let clockCls = '';
+    if (drift > 5 || !tzMatch) clockCls = ' clock-drift';
+
+    html += '<div class="sync-card' + clockCls + '">';
+    // Row: IP + owner
+    html += '<div class="sync-card-row">';
+    html += '<span class="server-name">' + (srv.server_ip || '?') + '</span>';
+    if (srv.server_owner) html += '<span class="server-ip">' + srv.server_owner + '</span>';
+    html += '</div>';
+
+    if (srv.error) {
+      html += '<div class="error-msg">' + srv.error + '</div>';
+    } else {
+      // Clock
+      html += '<div class="sync-card-row">';
+      html += '<span class="spec-label">时钟</span>';
+      html += '<span class="spec-val">' + (srv.clock_isotime || '?') + '</span>';
+      if (!tzMatch) html += '<span class="sync-bad">时区' + (srv.clock_tz || '?') + '</span>';
+      html += '</div>';
+
+      html += '<div class="sync-card-row">';
+      html += '<span class="spec-label">偏差</span>';
+      if (drift <= 2) html += '<span class="sync-ok">' + drift + 's</span>';
+      else if (drift <= 5) html += '<span class="sync-warn">' + drift + 's</span>';
+      else html += '<span class="sync-bad">' + drift + 's</span>';
+      html += '<span class="spec-val" style="margin-left:8px">TZ: ' + (srv.clock_tz || '?') + '</span>';
+      html += '</div>';
+
+      // Users
+      const users = srv.users || [];
+      if (users.length > 0) {
+        html += '<div class="sync-users">';
+        html += '<div style="color:var(--accent);font-size:0.7rem;margin-bottom:2px">用户 (UID:GID)</div>';
+        for (const u of users) {
+          html += '<div>' + u.name + ' <span style="color:#fbbf24">' + u.uid + ':' + u.gid + '</span></div>';
+        }
+        html += '</div>';
+      } else {
+        html += '<div class="sync-users"><div style="color:var(--muted)">无普通用户</div></div>';
+      }
+    }
+    html += '</div>'; // sync-card
+  }
+  html += '</div>'; // sync-grid
+  body.innerHTML = html;
+}
+
+loadSync();
+setInterval(loadSync, 10000);
+
+function showSyncCommands() {
+  if (!syncCache || !syncCache.servers) return;
+  const now = Math.floor(Date.now() / 1000);
+  const servers = syncCache.servers;
+  let lines = ['# 集群时钟校正命令 — 请以 root 身份逐台执行', '# 生成时间: ' + new Date().toISOString(), ''];
+  let count = 0;
+  for (const srv of servers) {
+    if (srv.error || !srv.clock_unixtime) continue;
+    const drift = Math.abs(parseInt(srv.clock_unixtime) - now);
+    if (drift <= 2) continue;
+    const dir = parseInt(srv.clock_unixtime) > now ? '（偏快）' : '（偏慢）';
+    lines.push('# ' + srv.server_ip + ' 偏差' + drift + 's ' + dir);
+    lines.push('ssh ' + srv.server_ip + ' "echo PASSWORD | sudo -S date -s @' + now + '"');
+    lines.push('');
+    count++;
+  }
+  if (count === 0) lines.push('# 所有服务器时钟已同步，无需校正');
+
+  // 显示在日志面板或弹出
+  const area = document.createElement('textarea');
+  area.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:600px;height:400px;background:#0f172a;color:#e2e8f0;border:2px solid #3b82f6;border-radius:8px;padding:12px;font-family:monospace;font-size:0.75rem;z-index:2000;resize:none';
+  area.value = lines.join('\n');
+  area.id = 'syncCmdArea';
+  document.body.appendChild(area);
+  area.select();
+
+  // 点击外部关闭
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.6);z-index:1999';
+  overlay.onclick = function() {
+    document.body.removeChild(overlay);
+    document.body.removeChild(area);
+  };
+  document.body.appendChild(overlay);
+}
+
+// ====== 任务完成通知 ======
+let logFirst = true;
+
+async function checkNotifications() {
+  try {
+    const res = await fetch('/api/notifications');
+    const data = await res.json();
+    const container = document.getElementById('toasts');
+    const logEl = document.getElementById('logEntries');
+    for (const n of data.notifications || []) {
+      // 弹窗
+      const toast = document.createElement('div');
+      toast.className = 'toast ' + n.type;
+      toast.innerHTML = '<div class="ts">' + n.time + ' · ' + n.server + (n.owner ? ' (' + n.owner + ')' : '') + '</div><div class="msg">' + n.msg + '</div>';
+      container.appendChild(toast);
+      setTimeout(function() { toast.style.opacity = '0'; setTimeout(function() { toast.remove(); }, 300); }, 10000);
+
+      // 日志（保留完整路径信息）
+      if (logFirst) { logEl.innerHTML = ''; logFirst = false; }
+      const entry = document.createElement('div');
+      entry.className = 'log-entry ' + n.type;
+      let detail = n.server;
+      if (n.owner) detail += ' (' + n.owner + ')';
+      detail += ' | ';
+      if (n.cwd) detail += n.cwd + '/';
+      if (n.inp_file) detail += n.inp_file;
+      else if (n.msg) detail += n.msg;
+      entry.innerHTML = '<span class="ltime">' + n.time + '</span>' + detail;
+      logEl.insertBefore(entry, logEl.firstChild);
+      // 最多保留 100 条
+      while (logEl.children.length > 100) logEl.lastChild.remove();
+    }
+  } catch(e) {}
+}
+setInterval(checkNotifications, 10000);
+checkNotifications();
+</script>
+</body>
+</html>

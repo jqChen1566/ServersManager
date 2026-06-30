@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>top — {{ ip }}</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000; color: #0f0;
+    font-family: "Cascadia Code", "Fira Code", "JetBrains Mono", monospace;
+    font-size: 13px; line-height: 1.4;
+    padding: 12px 16px;
+  }
+  .header-row {
+    display: flex; align-items: center; gap: 12px; margin-bottom: 10px;
+    padding-bottom: 8px; border-bottom: 1px solid #1a1;
+    color: #0a0; font-size: 12px;
+  }
+  .header-row a { color: #0a0; text-decoration: none; }
+  .header-row a:hover { text-decoration: underline; }
+  .header-row .title { font-weight: bold; color: #0f0; }
+  .refresh-info { margin-left: auto; color: #060; }
+  pre { white-space: pre-wrap; font: inherit; }
+  .error { color: #f44; }
+  .loading { color: #660; }
+  #tasklist { color: #ff0; border-bottom: 1px dashed #330; padding-bottom: 8px; margin-bottom: 8px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="header-row">
+  <span class="title">top — {{ ip }}</span>
+  {% if owner %}<span>{{ owner }}</span>{% endif %}
+  <span style="margin-left:auto"><a href="/">&larr; 返回仪表盘</a></span>
+  <span class="refresh-info" id="info">每 10s 刷新</span>
+</div>
+<pre id="tasklist" class="loading"></pre>
+<pre id="output" class="loading">正在连接 {{ ip }}…</pre>
+
+<script>
+const IP = "{{ ip }}";
+let timer = null;
+let countdown = 10;
+
+async function refresh() {
+  document.getElementById('info').textContent = '刷新中…';
+  try {
+    const res = await fetch('/api/top/' + IP);
+    const data = await res.json();
+
+    const taskDiv = document.getElementById('tasklist');
+    if (data.tasks && data.tasks.length > 0) {
+      let html = '--- 运行中的任务 (' + data.tasks.length + ' 个) ---\n';
+      html += '提交人         PID     进程           内存      CPU时间            目录\n';
+      html += '──────────────────────────────────────────────────────────────────────────────\n';
+      for (const t of data.tasks) {
+        const sub = (t.submitter || '-').padEnd(13);
+        const pid = t.pid.padEnd(7);
+        const name = t.name.padEnd(11);
+        const mem = (t.mem_gb || 0).toFixed(1) + 'G'.padStart(8);
+        const cpu = (t.cpu_time || '-').padEnd(18);
+        const cwd = t.cwd || '?';
+        html += sub + ' ' + pid + ' ' + name + ' ' + mem + '  ' + cpu + '  ' + cwd + '\n';
+      }
+      taskDiv.textContent = html;
+    } else {
+      taskDiv.textContent = '--- 无 Gaussian/ORCA 任务运行 ---';
+    }
+
+    const pre = document.getElementById('output');
+    pre.textContent = data.output;
+    if (data.output.startsWith('[ERROR]')) {
+      pre.className = 'error';
+    } else {
+      pre.className = '';
+    }
+  } catch(e) {
+    document.getElementById('output').textContent = '请求失败: ' + e;
+  }
+  countdown = 10;
+  document.getElementById('info').textContent = countdown + 's 后刷新';
+  timer = setTimeout(refresh, 10000);
+}
+
+setInterval(function() {
+  if (countdown > 0) {
+    countdown--;
+    document.getElementById('info').textContent = countdown + 's 后刷新';
+  }
+}, 1000);
+
+refresh();
+</script>
+</body>
+</html>
